@@ -1,83 +1,47 @@
 # OpeningLab
 
-A dark-themed web app for learning chess openings. Pick an opening, drag the pieces, and see which replies real players choose and how those games turned out. Drill mode tests you on the book moves until you know the line by heart.
+**Every chess opening, one board.** OpeningLab is a web app for learning and practising chess openings. It combines an opening library, an interactive board, real game statistics and an AI coach in one place.
 
-Built as Project 2 for MSIT 5650 (Advanced Cloud Computing) at UMass Lowell, Fall 2026. It runs as a serverless app on AWS.
+**Live site:** https://d3inh4hppm9dw6.cloudfront.net
 
-**Live site:** https://YOUR-CLOUDFRONT-DOMAIN.cloudfront.net
+## What it does
+
+Most opening tools make you choose between a static reference that tells you the moves and an engine that tells you the best move without explaining why. OpeningLab sits in between: you explore a line, see how real players actually respond, and drill it until it sticks.
+
+- **A curated library of 42 openings.** They are grouped the way players think about them: 1.e4 and 1.d4 (each split into playing White and playing Black), Hypermodern systems, and Gambits & tactical lines such as the Alien, Danish, Fried Liver and Stafford. Each opening shows as a small board card, and filter pills narrow the list by colour or family.
+- **An interactive board.** Open any card to get a draggable board, the move list, and a stats panel showing the variation name, how many games reached the position, the White/draw/Black result split, and the most popular replies, also drawn as arrows on the board.
+- **Real game data.** The statistics come from millions of rated games in the Lichess opening explorer, so the replies shown are the ones you will actually face.
+- **Drill mode.** Play your side's book moves while the board answers. A wrong move is rejected, and repeated misses reveal a hint. Finished lines are marked as drilled.
+- **An AI coach.** "Explain this position" gives a short plain-English explanation of the plans for both sides, written by a large language model on Amazon Bedrock.
+
+## How it's built
+
+OpeningLab is a fully serverless application on AWS, built for MSIT 5650 (Advanced Cloud Computing) at UMass Lowell, Fall 2026. It uses 11 AWS services.
 
 ![OpeningLab architecture](OpeningLab-architecture.png)
 
-## Features
+- **Front end:** a single-page app served worldwide over HTTPS by Amazon CloudFront from a private Amazon S3 bucket.
+- **API:** Amazon API Gateway exposes two routes, `/explorer` for game statistics and `/coach` for AI explanations, both handled by one AWS Lambda function.
+- **Caching:** Lambda checks an Amazon DynamoDB cache before calling Lichess, and keeps each position's stats for 7 days. Repeat visits are faster and send no extra traffic to Lichess.
+- **AI:** the coach route sends the opening, moves and position to Amazon Nova 2 Lite on Amazon Bedrock.
+- **Security:** the Lichess API token lives in AWS Secrets Manager, never in the browser or this repo. The Lambda role is limited to exactly the resources it uses. The API is rate-limited and only accepts browser calls from the site's own domain.
+- **CI/CD:** every push to this repository triggers AWS CodePipeline, which deploys the new version automatically.
+- **Operations:** Amazon CloudWatch collects logs and metrics and runs a dashboard and error alarm, Amazon SNS sends alert emails, and AWS Budgets watches the monthly spend.
 
-- **42 openings** in four groups: 1.e4 and 1.d4 (each split into White and Black), Hypermodern, and Gambits & tactical lines, including the Alien, Danish, Fried Liver and Stafford.
-- **Filter pills** for White, Black, 1.e4, 1.d4, Hypermodern and Gambits, plus a search box.
-- **Interactive board:** a move list on the left, a draggable board in the middle, and on the right the variation name, how many games reached the position, the White/draw/Black result split, and the top replies (also drawn as arrows on the board).
-- **Drill mode:** play your side's book moves while the board answers. A wrong move shakes the board, and two misses show a hint arrow.
-- **AI coach:** "Explain this position" asks Amazon Bedrock for a short plain-English explanation of the plans for both sides.
+## Design decisions
 
-## How it works
+- **Serverless over servers.** Nothing runs or costs money while nobody is using the site, and it scales automatically when traffic arrives.
+- **Cache first.** Opening positions repeat constantly, so caching them cuts response time and respects Lichess's rate limits.
+- **Secrets stay server-side.** Lichess now requires a token for its explorer API, so every call goes through Lambda. Visitors never see a key.
+- **A small, cheap model.** Short positional explanations don't need a large model. Nova 2 Lite keeps each answer to a fraction of a cent.
+- **One-file front end.** The whole interface is one HTML file with no build step, so deploys are a simple copy.
 
-1. **The site loads.** CloudFront serves `index.html` from a private S3 bucket. Only CloudFront can read the bucket, through Origin Access Control.
-2. **The page asks for stats.** It calls `GET /explorer?fen=<position>` on API Gateway, which invokes one Lambda function.
-3. **Lambda checks the cache first.** On a DynamoDB hit, it answers straight away. On a miss, it reads the Lichess token from Secrets Manager, fetches the stats from the Lichess opening explorer, and caches the result for 7 days.
-4. **The coach.** `POST /coach` sends the opening, the moves and the position to Amazon Nova 2 Lite on Bedrock and returns its answer.
-5. **Deploys are automatic.** Each push to this repo triggers CodePipeline, which copies the site into S3.
-6. **Monitoring.** CloudWatch collects logs and metrics, an API 5xx alarm emails through SNS, and AWS Budgets alerts before monthly spend passes $5.
+## Built with
 
-## AWS services
-
-| Service | Tier | Role |
-| --- | --- | --- |
-| AWS Lambda | Tier 1 | Backend logic for `/explorer` and `/coach` |
-| Amazon API Gateway (HTTP API) | Tier 1 | Public API with CORS and throttling |
-| Amazon Bedrock (Nova 2 Lite) | Tier 1 | AI coach |
-| AWS CodePipeline | Tier 1 | CI/CD from GitHub to S3 |
-| Amazon S3 | Tier 2 | Private storage for the site |
-| Amazon CloudFront | Tier 2 | HTTPS content delivery |
-| Amazon DynamoDB | Tier 2 | 7-day cache of opening stats |
-| AWS Secrets Manager | Tier 2 | Stores the Lichess API token |
-| Amazon CloudWatch | Tier 2 | Logs, dashboard, alarm, Logs Insights |
-| Amazon SNS | Tier 2 | Alarm emails |
-| AWS Budgets | Tier 2 | Cost alert |
-
-## Repository contents
-
-| File | Purpose |
-| --- | --- |
-| `index.html` | The whole front end: layout, styles, opening catalogue and app logic in one file |
-| `README.md` | This file |
-| `OpeningLab-architecture.png` | Architecture diagram |
-
-The Lambda code is not in this repo; it is deployed separately in the Lambda console. Everything here is copied to a public website, so this repo must never hold secrets. The Lichess token lives only in Secrets Manager.
-
-## Configuration
-
-The site switches from labelled demo data to live data once it knows the API address. Set it near the top of the script in `index.html`, with no trailing slash:
-
-```js
-const CONFIG = { API_BASE: 'https://YOUR-API-ID.execute-api.us-east-1.amazonaws.com' };
-```
-
-Commit the change and CodePipeline redeploys the site within about a minute.
-
-## Run it locally
-
-No build step is needed. From the repo folder:
-
-```bash
-python3 -m http.server 8000
-```
-
-Then open http://localhost:8000. With `API_BASE` left empty, the site uses demo numbers and says so on the page.
-
-## Credits
-
-- Game statistics: [Lichess opening explorer](https://lichess.org/api#tag/Opening-Explorer)
-- Board and pieces: [chessground](https://github.com/lichess-org/chessground) (GPL-3.0)
-- Move rules: [chess.js](https://github.com/jhlywa/chess.js) (BSD-2-Clause)
-- Fonts: Sora and Inter via Google Fonts
+- **AWS:** Lambda, API Gateway, Bedrock, CodePipeline, S3, CloudFront, DynamoDB, Secrets Manager, CloudWatch, SNS, Budgets
+- **Front end:** HTML, CSS and JavaScript, [chessground](https://github.com/lichess-org/chessground) for the board, [chess.js](https://github.com/jhlywa/chess.js) for move rules
+- **Data:** the [Lichess opening explorer](https://lichess.org/api#tag/Opening-Explorer)
 
 ## Author
 
-Arsam Ahmad, MS Computer Engineering, UMass Lowell
+**Arsam Ahmad**, MS Computer Engineering (AI & ML), UMass Lowell
